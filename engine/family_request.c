@@ -3951,6 +3951,23 @@ int octans_proto_parse_gamesir_sn(const uint8_t *buf, size_t len, octans_proto_r
     return 1;
 }
 
+int octans_proto_parse_aula_g9(const uint8_t *buf, size_t len, octans_proto_reading_t *out) {
+    if (!buf || !out || len < 9u) return 0;
+    const uint8_t *d = (buf[0] == 0x00u && len >= 10u && buf[1] == 0xABu) ? (buf + 1) : buf;
+    size_t n = (d == buf) ? len : (len - 1u);
+    if (n < 9u || d[0] != 0xABu || d[1] != 0x47u || d[2] != 0x4Du) return 0;
+    uint8_t pct = d[6];
+    if (pct > 100u) return 0;
+    out->battery_percent = (int8_t)pct;
+    switch (d[8]) {
+    case 1u: out->power_state = OCTANS_PWR_CHARGING; break;
+    case 3u: out->power_state = OCTANS_PWR_FULL; break;
+    default: out->power_state = OCTANS_PWR_DISCHARGING; break;
+    }
+    out->valid = 1;
+    return 1;
+}
+
 int octans_proto_parse_msi_versa(const uint8_t *buf, size_t len, uint16_t pid, octans_proto_reading_t *out) {
     if (!buf || !out || len < 10u) return 0;
     if (pid == 0x1FC6u) {
@@ -4883,6 +4900,9 @@ int octans_proto_parse_indep(const uint8_t *buf,
         return 1;
     }
 
+    case VAR_INDEP_AULA_G9:
+        return octans_proto_parse_aula_g9(buf, len, out);
+
     case VAR_INDEP_AULA_SC900:
         return octans_proto_parse_aula_sc900(buf, len, out);
 
@@ -5760,6 +5780,11 @@ static int run_passive_listen_live(const proto_entry_t *e,
      * Wait out one full period + margin (returns immediately once the first valid push arrives). */
     if (e->family == FAM_INDEP && e->variant == VAR_INDEP_BEKEN_PUSH && dur < 2300u) {
         dur = 2300u;
+    }
+    /* AULA G9 headset (C-Media receiver) pushes one status frame per second and ignores host
+     * writes, so the listen window must span a full heartbeat period. */
+    if (e->family == FAM_INDEP && e->variant == VAR_INDEP_AULA_G9 && dur < 1300u) {
+        dur = 1300u;
     }
     ULONGLONG deadline = GetTickCount64() + (ULONGLONG)dur;
     while (GetTickCount64() < deadline) {
@@ -7312,11 +7337,15 @@ static int run_feature_or_output_live(const proto_entry_t *e,
                 }
             }
         } else if (e->variant == VAR_INDEP_MCHOSE_M7 && dev.feature_len >= 20u) {
-            /* F2 MC Feature: always Report ID 0x11 (inverted frame), retry <= 4 */
+            /* F2 MC Feature: always Report ID 0x11 (inverted frame). The vendor driver (e.g. MetaHub
+             * for the Mpanda M6) polls the same Feature report, so the first read can come back
+             * empty or busy; drain the stale packet and retry before falling back to a sibling row. */
             size_t flen = (dev.feature_len <= sizeof(req)) ? dev.feature_len : 21u;
             if (flen < 21u) flen = dev.feature_len;
+            octans_hid_drain(&dev, 4);
             octans_proto_build_mchose_m7(0x11u, 0x06u, req, flen);
-            for (int a = 0; a < 4 && !ok; ++a) {
+            for (int a = 0; a < 5 && !ok; ++a) {
+                if (a > 0) Sleep(40);
                 if (octans_hid_set_feature(&dev, req, flen) != 0) break;
                 Sleep(35);
                 int n = octans_hid_get_feature(&dev, 0x11u, resp, flen);

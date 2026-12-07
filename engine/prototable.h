@@ -227,7 +227,8 @@ typedef enum octans_proto_variant {
     VAR_INDEP_ROG_PELTA,
     /* Appended to keep existing variant values stable. */
     VAR_INDEP_1STPLAYER_NEO108,
-    VAR_INDEP_INPHIC_M9
+    VAR_INDEP_INPHIC_M9,
+    VAR_INDEP_AULA_G9
 } octans_proto_variant_t;
 
 enum {
@@ -1198,6 +1199,11 @@ const proto_entry_t g_protocols[] = {
     OCTANS_PROTO("LEOBOG", "LEOBOG Wireless Keyboard", 0x38A6, 0x2336, 0xFF60, 0x0061, -1,
      OCTANS_DEV_KEYBOARD, OCTANS_CONN_DONGLE_24G, FAM_KEYBOARD, VAR_KB_LEOBOG_BYTECH,
      TX_OUTPUT_INTR, 0x00, 64, 0x87, CURVE_NONE, PROTO_F_DRAIN_FIRST),
+    /* AULA HERO 68 XS shares the 372E:106C 8K receiver with the HERO Air series. AULA Hub's own
+     * log reads "HERO 68 XS" at 100%/charging over the same Wireless8K 0x66 chunked protocol. */
+    OCTANS_PROTO("AULA", "AULA HERO 68 XS", 0x372E, 0x106C, 0xFF60, 0x0061, -1,
+     OCTANS_DEV_KEYBOARD, OCTANS_CONN_DONGLE_24G, FAM_KEYBOARD, VAR_KB_BYTECH_W8K,
+     TX_OUTPUT_INTR, 0x00, 20, 0x66, CURVE_NONE, PROTO_F_DRAIN_FIRST | PROTO_F_FORCE_NAME),
     /* AULA HERO Air Series (hub.aulacn.com: 372E:106C 8K Dongle Wireless8K 0x66 + Bytech V3 0x87) */
     OCTANS_PROTO("AULA", "AULA HERO Air 8K", 0x372E, 0x106C, 0xFF60, 0x0061, -1,
      OCTANS_DEV_KEYBOARD, OCTANS_CONN_DONGLE_24G, FAM_KEYBOARD, VAR_KB_BYTECH_W8K,
@@ -1485,6 +1491,11 @@ const proto_entry_t g_protocols[] = {
     OCTANS_PROTO("MCHOSE", "MCHOSE HID4D Wireless", 0xA8A5, 0xFFFF, 0xFF01, 0x0000, -1,
      OCTANS_DEV_MOUSE, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_MCHOSE_HID4D,
      TX_OUTPUT_INTR, 0x4D, 64, 0x4D, CURVE_NONE, PROTO_F_DRAIN_FIRST),
+    /* Xuanpai / Mpanda M6 8K (Realtek 8K receiver 5253:1140). MetaHub reports "M6" over the
+     * inverted Feature Report ID 0x11 frame and reads the same percentage as this row. */
+    OCTANS_PROTO("Metapanda", "Metapanda M6 8K", 0x5253, 0x1140, 0xFF01, 0x0000, -1,
+     OCTANS_DEV_MOUSE, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_MCHOSE_M7,
+     TX_FEATURE, 0x11, 21, 0x11, CURVE_NONE, PROTO_F_RETRY2 | PROTO_F_FORCE_NAME),
     OCTANS_PROTO("MCHOSE", "MCHOSE M7/L7/A7 Wireless", 0x5253, 0xFFFF, 0xFF01, 0x0000, -1,
      OCTANS_DEV_MOUSE, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_MCHOSE_M7,
      TX_FEATURE, 0x11, 21, 0x11, CURVE_NONE, PROTO_F_RETRY2),
@@ -2279,6 +2290,11 @@ const proto_entry_t g_protocols[] = {
     OCTANS_PROTO("GameSir", "GameSir Nova 2 Lite", 0x3537, 0x100F, 0xFF7A, 0x0000, -1,
      OCTANS_DEV_GAMEPAD, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_GAMESIR_N2L,
      TX_OUTPUT_INTR, 0x00, 65, 0x01, CURVE_NONE, PROTO_F_DRAIN_FIRST),
+    /* GameSir Tarantula Pro (T3 Pro, CN name 九尾狐). GameSir Connect identifies the 3537:103E
+     * wireless dongle as TARANTULA PRO and reads battery through the same 32B SN exchange. */
+    OCTANS_PROTO("GameSir", "GameSir Tarantula Pro", 0x3537, 0x103E, 0x0000, 0x0000, -1,
+     OCTANS_DEV_GAMEPAD, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_GAMESIR_SN,
+     TX_OUTPUT_INTR, 0x07, 32, 0x06, CURVE_NONE, PROTO_F_DRAIN_FIRST | PROTO_F_FORCE_NAME),
     OCTANS_PROTO("GameSir", "GameSir Super Nova / T3 Pro", 0x3537, 0x103E, 0x0000, 0x0000, -1,
      OCTANS_DEV_GAMEPAD, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_GAMESIR_SN,
      TX_OUTPUT_INTR, 0x07, 32, 0x06, CURVE_NONE, PROTO_F_DRAIN_FIRST),
@@ -2431,6 +2447,14 @@ const proto_entry_t g_protocols[] = {
     OCTANS_PROTO("Nordic", "Nordic nRF Generic Receiver", 0x1915, 0xFFFF, 0xFFA0, 0x0000, -1,
      OCTANS_DEV_MOUSE, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_NORDIC_GEN,
      TX_FEATURE, 0x05, 32, 0x05, CURVE_NONE, PROTO_F_RETRY2),
+    /* AULA G9 2.4G headset (C-Media receiver 38A6:0030, MI_03 vendor collection FFAB:0000).
+     * AULA Hub's HeadsetService reads the headset over hidapi; the receiver pushes a 1 Hz status
+     * report with zero host writes: AB 47 4D 86 04 01 <pct> 01 <status> 00 ... (64B, Report ID 0xAB).
+     * "<pct>" is the battery level (AULA Hub JSON-RPC getBattery level) and "<status>" is
+     * 1 = charging, 2 = discharging, 3 = full. */
+    OCTANS_PROTO("AULA", "AULA G9 Wireless Headset", 0x38A6, 0x0030, 0xFFAB, 0x0000, 3,
+     OCTANS_DEV_HEADSET, OCTANS_CONN_DONGLE_24G, FAM_INDEP, VAR_INDEP_AULA_G9,
+     TX_LISTEN, 0xAB, 64, 0xAB, CURVE_NONE, PROTO_F_PASSIVE_ONLY | PROTO_F_FORCE_NAME),
 };
 
 const size_t g_protocols_count = sizeof(g_protocols) / sizeof(g_protocols[0]);

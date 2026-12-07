@@ -6899,6 +6899,113 @@ static void test_duplicate_same_model_dongles_merge(void) {
     ASSERT_EQ_INT(65, views[0].battery_percent);
 }
 
+/* AULA G9 2.4G headset (C-Media receiver 38A6:0030), Xuanpai/Mpanda M6 (5253:1140),
+ * GameSir Tarantula Pro (3537:103E, CN name 九尾狐) and the AULA HERO 68 XS receiver. */
+static void test_aula_g9_metapanda_m6_tarantula(void) {
+    octans_proto_reading_t r;
+
+    /* 1. AULA G9: only the MI_03 FFAB:0000 vendor collection pushes the 1 Hz status frame. */
+    octans_hid_info_t g9_info = {
+        .vid = 0x38A6u, .pid = 0x0030u, .usage_page = 0xFFABu, .usage = 0x0000u,
+        .input_len = 64u, .output_len = 64u, .feature_len = 0u, .interface_num = 3
+    };
+    wcscpy(g9_info.product, L"AULA G9");
+    ASSERT_EQ_INT((int)VAR_INDEP_AULA_G9, first_matching_variant_info(&g9_info));
+    /* The 32B FF02:0010 sibling collection (Report ID 0xFD) carries no status push. */
+    g9_info.usage_page = 0xFF02u;
+    ASSERT_EQ_INT(-1, first_matching_variant_info(&g9_info));
+    g9_info.usage_page = 0xFFABu;
+    g9_info.interface_num = 2;
+    ASSERT_EQ_INT(-1, first_matching_variant_info(&g9_info));
+    g9_info.interface_num = 3;
+    g9_info.pid = 0x0021u; /* wired mode: not verified yet, must stay unmatched */
+    ASSERT_EQ_INT(-1, first_matching_variant_info(&g9_info));
+    g9_info.pid = 0x0030u;
+
+    /* Captured live push while AULA Hub reported level 40 / 放电中. */
+    uint8_t g9[64] = {0xAB, 0x47, 0x4D, 0x86, 0x04, 0x01, 0x28, 0x01, 0x02};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_aula_g9(g9, sizeof(g9), &r));
+    ASSERT_EQ_INT(40, r.battery_percent);
+    ASSERT_EQ_INT(OCTANS_PWR_DISCHARGING, r.power_state);
+    ASSERT_EQ_INT(1, r.valid);
+
+    g9[8] = 0x01u;
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_aula_g9(g9, 9u, &r));
+    ASSERT_EQ_INT(OCTANS_PWR_CHARGING, r.power_state);
+    g9[8] = 0x03u;
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_aula_g9(g9, 9u, &r));
+    ASSERT_EQ_INT(OCTANS_PWR_FULL, r.power_state);
+    g9[8] = 0x02u;
+
+    /* Report ID stripped by the read path (0x00 prefix kept by some descriptors). */
+    uint8_t g9_zero[10] = {0x00, 0xAB, 0x47, 0x4D, 0x86, 0x04, 0x01, 0x28, 0x01, 0x02};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_aula_g9(g9_zero, sizeof(g9_zero), &r));
+    ASSERT_EQ_INT(40, r.battery_percent);
+
+    /* Rejections: wrong "GM" signature, out-of-range level, short frame. */
+    g9[2] = 0x41u;
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(0, octans_proto_parse_aula_g9(g9, 9u, &r));
+    g9[2] = 0x4Du;
+    g9[6] = 101u;
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(0, octans_proto_parse_aula_g9(g9, 9u, &r));
+    g9[6] = 0x28u;
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(0, octans_proto_parse_aula_g9(g9, 8u, &r));
+
+    /* 2. Xuanpai/Mpanda M6 8K on the Realtek receiver: exact row must win over the MCHOSE wildcard. */
+    octans_hid_info_t m6 = {
+        .vid = 0x5253u, .pid = 0x1140u, .usage_page = 0xFF01u, .usage = 0x0001u,
+        .input_len = 65u, .output_len = 65u, .feature_len = 65u, .interface_num = 2
+    };
+    wcscpy(m6.product, L"MpandaMouse M6 8K");
+    ASSERT_EQ_INT((int)VAR_INDEP_MCHOSE_M7, first_matching_variant_info(&m6));
+
+    /* 3. GameSir Tarantula Pro (T3 Pro / 九尾狐) keeps the SN 32B exchange. */
+    octans_hid_info_t gs = {
+        .vid = 0x3537u, .pid = 0x103Eu, .usage_page = 0xFFA0u, .usage = 0x0001u,
+        .input_len = 64u, .output_len = 32u, .feature_len = 0u, .interface_num = 1
+    };
+    wcscpy(gs.product, L"GameSir-Dongle");
+    ASSERT_EQ_INT((int)VAR_INDEP_GAMESIR_SN, first_matching_variant_info(&gs));
+
+    /* 4. AULA HERO 68 XS keeps the 20B Wireless8K chunked protocol on 372E:106C. */
+    octans_hid_info_t kb = {
+        .vid = 0x372Eu, .pid = 0x106Cu, .usage_page = 0xFF60u, .usage = 0x0061u,
+        .input_len = 20u, .output_len = 20u, .feature_len = 0u, .interface_num = 2
+    };
+    wcscpy(kb.product, L"8K Wireless Receiver");
+    ASSERT_EQ_INT((int)VAR_KB_BYTECH_W8K, first_matching_variant_info(&kb));
+
+    /* Forced names must hide the generic USB product strings on every adapted row. */
+    static const char *const expect_rows[][3] = {
+        {"AULA", "AULA HERO 68 XS", "372E:106C"},
+        {"Metapanda", "Metapanda M6 8K", "5253:1140"},
+        {"GameSir", "GameSir Tarantula Pro", "3537:103E"},
+        {"AULA", "AULA G9 Wireless Headset", "38A6:0030"},
+    };
+    for (size_t i = 0; i < sizeof(expect_rows) / sizeof(expect_rows[0]); ++i) {
+        uint16_t vid = (uint16_t)strtoul(expect_rows[i][2], NULL, 16);
+        uint16_t pid = (uint16_t)strtoul(expect_rows[i][2] + 5, NULL, 16);
+        int seen = 0;
+        for (size_t k = 0; k < g_protocols_count; ++k) {
+            const proto_entry_t *e = &g_protocols[k];
+            if (octans_dec16(e->vid, 1u) != vid || octans_dec16(e->pid, 2u) != pid) continue;
+            if (strcmp(e->name, expect_rows[i][1]) != 0) continue;
+            seen = 1;
+            ASSERT_TRUE(strcmp(e->brand, expect_rows[i][0]) == 0);
+            ASSERT_TRUE((e->flags & PROTO_F_FORCE_NAME) != 0u);
+            break;
+        }
+        ASSERT_EQ_INT(1, seen);
+    }
+}
+
 int main(void) {
     test_delux_m900_and_cmk75();
     test_togar_t9_wired();
@@ -6973,6 +7080,7 @@ int main(void) {
     test_rk_r87_pro_v2_glw();
     test_razer_sleep_debounce();
     test_duplicate_same_model_dongles_merge();
+    test_aula_g9_metapanda_m6_tarantula();
 
     printf("test_engine: %d/%d assertions passed\n",
            g_tests_run - g_tests_failed, g_tests_run);
